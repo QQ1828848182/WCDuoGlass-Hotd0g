@@ -856,9 +856,12 @@ static BOOL HDEnsureCarrier(NSString **outReason)
     }
 
     if (!bm || !blob.length) {
+        NSString *detail = notes.count
+            ? [notes componentsJoinedByString:@"；"]
+            : @"自动路径都不可见：沙盒里看不到系统的 Mobile Documents，本 App 也没有 iCloud 容器";
         NSString *reason = [NSString stringWithFormat:
-            @"没有可用的 FileProvider 载体：%@。需要设备上启用 iCloud Drive / 文件 App，"
-            @"或在 App Group 里有 File Provider Storage。", [notes componentsJoinedByString:@"；"]];
+            @"没有可用的 FileProvider 载体（%@）。请点「选择载体文件」，"
+            @"用「文件」App 选一个 iCloud 云盘或「我的 iPhone」里的文件。", detail];
         HDLog(@"%@", reason);
         HDSetStatus(reason);
         if (outReason) *outReason = reason;

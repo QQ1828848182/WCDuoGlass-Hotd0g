@@ -159,6 +159,13 @@ private struct DiagnosticView: View {
                                 .foregroundStyle(.secondary)
                                 .textSelection(.enabled)
                         }
+
+                        if !model.carrierReady {
+                            Label("还没有 FileProvider 载体：点上面的按钮，选一个 iCloud 云盘 / 我的 iPhone 里的文件。",
+                                  systemImage: "exclamationmark.triangle.fill")
+                                .font(.caption)
+                                .foregroundStyle(.orange)
+                        }
                     }
 
                     SectionCard(title: "微信实验目录", systemImage: "folder") {
