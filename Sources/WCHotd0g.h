@@ -51,6 +51,9 @@ BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString *_Nullable *_Nullable why
 /// 是否已经有可用载体（用户选择或自动发现）。
 BOOL WCHDHasCarrier(void);
 
+/// 一行签名权限快照（application-identifier / siri / get-task-allow / app groups）。
+NSString *WCHDSignatureSnapshot(void);
+
 /// 生成一份人类可读的后端诊断报告（连接、entitlement、载体、三条路线实测）。
 /// 只读，不写任何数据。在后台线程调用。
 NSString *WCHDDiagnosticReport(void);

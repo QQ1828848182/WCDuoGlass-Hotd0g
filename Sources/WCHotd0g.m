@@ -196,9 +196,66 @@ BOOL WCHDHasSiriEntitlement(void)
     return ok;
 }
 
+/// App Groups 列表（诊断用，和 WCSandbox 的 WCEntitledAppGroups 等价）。
+static NSArray<NSString *> *WCEntitledAppGroupsCompat(void)
+{
+    NSMutableArray<NSString *> *groups = [NSMutableArray array];
+    WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    if (!task) return groups;
+    CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
+    CFRelease(task);
+    if (!v) return groups;
+    if (CFGetTypeID(v) == CFArrayGetTypeID()) {
+        for (id g in CFBridgingRelease(v)) if ([g isKindOfClass:[NSString class]]) [groups addObject:g];
+    } else {
+        CFRelease(v);
+    }
+    return groups;
+}
+
+static BOOL HDBoolEnt(CFStringRef key)
+{
+    WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    if (!task) return NO;
+    CFTypeRef v = SecTaskCopyValueForEntitlement(task, key, NULL);
+    CFRelease(task);
+    if (!v) return NO;
+    BOOL ok = (CFGetTypeID(v) == CFBooleanGetTypeID()) && CFBooleanGetValue((CFBooleanRef)v);
+    CFRelease(v);
+    return ok;
+}
+
+/// 一行文本：siri / get-task-allow / application-identifier / team / 签名类型。
+/// 用来判断 4097 是「权限没带上」还是「系统层面不允许」。
+NSString *WCHDSignatureSnapshot(void)
+{
+    WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
+    NSString *appid = @"?";
+    NSString *groups = @"-";
+    if (task) {
+        CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("application-identifier"), NULL);
+        if (v && CFGetTypeID(v) == CFStringGetTypeID()) appid = [NSString stringWithFormat:@"%@", (__bridge NSString *)v];
+        if (v) CFRelease(v);
+        v = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
+        if (v) {
+            NSArray *list = [(__bridge id)v isKindOfClass:NSArray.class] ? (__bridge NSArray *)v : nil;
+            if (list.count) groups = [list componentsJoinedByString:@","];
+            else groups = @"(空)";
+            CFRelease(v);
+        }
+        CFRelease(task);
+    }
+    return [NSString stringWithFormat:@"siri=%d dev=%d appid=%@ groups=%@",
+            WCHDHasSiriEntitlement() ? 1 : 0,
+            HDBoolEnt(CFSTR("get-task-allow")) ? 1 : 0,
+            appid, groups];
+}
+
 #pragma mark - XPC 连接
 
-static BOOL HDProbeConnection(BOOL useLocalProtocol, NSData *probeBM,
+/// 按 blobswap / hotd0g 原版的顺序：resume → remoteObjectProxy → 第一次调用再取一次 proxy。
+/// 不调用 -invalidate（原版也没有），连接失效时由 invalidationHandler 清状态。
+static BOOL HDProbeConnection(NSData *probeBM,
                               id _Nullable *outConn,
                               id<WCHDVoiceShortcuts> _Nullable *outProxy,
                               NSString *_Nullable *outError,
@@ -217,69 +274,58 @@ static BOOL HDProbeConnection(BOOL useLocalProtocol, NSData *probeBM,
         return NO;
     }
 
-    Protocol *realProto = useLocalProtocol ? nil : NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
+    Protocol *realProto = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface");
     id iface = [ifaceCls interfaceWithProtocol:realProto ?: @protocol(WCHDVoiceShortcuts)];
-    if (!realProto) {
-        Class wrapperCls = NSClassFromString(@"FPSandboxingURLWrapper");
-        SEL resolveSel = @selector(resolveBookmarkData:completion:);
-        if (wrapperCls) {
-            NSSet *existing = [iface classesForSelector:resolveSel argumentIndex:0 ofReply:YES];
-            NSMutableSet *allowed = existing ? [existing mutableCopy] : [NSMutableSet set];
-            [allowed addObject:wrapperCls];
-            [iface setClasses:allowed forSelector:resolveSel argumentIndex:0 ofReply:YES];
-        }
-        HDLog(@"VCVoiceShortcutManagerXPCInterface 不存在，改用本地协议");
-    }
+    HDLog(@"接口：%@", realProto ? @"真实 VCVoiceShortcutManagerXPCInterface" : @"本地协议");
 
     [conn setRemoteObjectInterface:iface];
-    __weak id weakConn = conn;
     [conn setInterruptionHandler:^{
-        HDLog(@"VoiceShortcuts XPC interrupted");
+        HDLog(@"VoiceShortcuts XPC interrupted（内核沙盒中断，通常是签名权限问题）");
+        HDLog(@"签名权限快照：%@", WCHDSignatureSnapshot());
     }];
     [conn setInvalidationHandler:^{
-        id strongConn = weakConn;
-        if (!strongConn || !gHDLock) return;
+        HDLog(@"VoiceShortcuts XPC invalidated");
+        if (!gHDLock) return;
         [gHDLock lock];
-        if (gHDConn == strongConn) {
-            gHDProxy = nil;
-            gHDConn = nil;
-        }
+        gHDProxy = nil;
+        gHDConn = nil;
         [gHDLock unlock];
     }];
     [conn resume];
 
+    // 与 blobswap 一致：proxy 用 errorHandler 版本，第一次调用前再取一次。
+    id proxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *e) {
+        HDLog(@"proxy 错误：%@ %ld %@", e.domain, (long)e.code, e.localizedDescription ?: @"");
+    }];
+    id callProxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *e) {
+        HDLog(@"proxy 错误（调用）：%@ %ld", e.domain, (long)e.code);
+    }];
+
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     __block BOOL replied = NO;
     __block NSError *probeError = nil;
-    id proxy = [conn remoteObjectProxyWithErrorHandler:^(NSError *err) {
-        probeError = err;
-        dispatch_semaphore_signal(sem);
-    }];
-    // 直接探 resolveBookmarkData：getVoiceShortcutsWithCompletion 在部分构建上会被拦。
-    [proxy resolveBookmarkData:probeBM completion:^(id __unused wrapper, NSData * __unused replyBM, NSError *error) {
+    [callProxy resolveBookmarkData:probeBM completion:^(id __unused wrapper, NSData * __unused replyBM, NSError *error) {
         replied = YES;
-        if (error && !probeError) probeError = error;
+        if (error) probeError = error;
         dispatch_semaphore_signal(sem);
     }];
     BOOL timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(5.0 * NSEC_PER_SEC))) != 0;
 
-    // 只要收到回复就说明 XPC 通道是通的：书签本身报错留给具体路线去处理。
-    // 唯一例外是 4097（连接被拒/已失效），那才是通道层面的失败。
-    BOOL rejected = (probeError.code == 4097);
-    if (timedOut || !replied || rejected) {
-        if (outCode) *outCode = rejected ? 4097 : (timedOut ? -1001 : -1);
-        NSString *msg = timedOut
-            ? @"VoiceShortcuts XPC 超时（5s）"
-            : (probeError
-                ? [NSString stringWithFormat:@"%@ %ld", probeError.domain, (long)probeError.code]
-                : @"VoiceShortcuts XPC 无回复");
-        @try { [conn invalidate]; } @catch (NSException * __unused ex) {}
-        if (outError) *outError = msg;
+    if (timedOut || !replied) {
+        if (probeError) (void)probeError;
+        if (outCode) *outCode = timedOut ? -1001 : -1;
+        if (outError) *outError = timedOut ? @"VoiceShortcuts XPC 超时（5s）" : @"VoiceShortcuts XPC 无回复";
+        return NO;
+    }
+    if (probeError.code == 4097) {
+        if (outCode) *outCode = 4097;
+        if (outError) *outError = [NSString stringWithFormat:@"%@ %ld", probeError.domain, (long)probeError.code];
         return NO;
     }
     if (probeError) {
-        HDLog(@"探测书签返回错误（通道正常）：%@ %ld", probeError.domain, (long)probeError.code);
+        // 通道是通的，只是这份书签被拒——留给具体路线处理。
+        HDLog(@"探测书签被拒（通道正常）：%@ %ld", probeError.domain, (long)probeError.code);
     }
 
     if (outConn) *outConn = conn;
@@ -308,42 +354,30 @@ static BOOL HDConnect(NSString *_Nullable *outError)
         return NO;
     }
 
-    int machCheck = HDMachLookupStatus("com.apple.siri.VoiceShortcuts.xpc");
-    if (machCheck > 0) {
-        HDLog(@"sandbox_check(mach-lookup) = denied (%d)", machCheck);
-    }
-
     id conn = nil;
     id<WCHDVoiceShortcuts> proxy = nil;
     NSString *err = nil;
     NSInteger code = 0;
 
-    BOOL ok = HDProbeConnection(NO, selfBM, &conn, &proxy, &err, &code);
+    BOOL ok = HDProbeConnection(selfBM, &conn, &proxy, &err, &code);
     if (!ok && code == 4097) {
-        usleep(150000);
-        ok = HDProbeConnection(NO, selfBM, &conn, &proxy, &err, &code);
-        if (!ok && code == 4097) {
-            ok = HDProbeConnection(YES, selfBM, &conn, &proxy, &err, &code);
-        }
+        // 原版 hotd0g 会重试一次：串行守护进程刚被拉起时第一次调用会被打断。
+        usleep(200000);
+        ok = HDProbeConnection(selfBM, &conn, &proxy, &err, &code);
     }
 
     if (!ok) {
-        BOOL hasProto = NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") != nil;
-        BOOL hasSiri = WCHDHasSiriEntitlement();
-        BOOL hasDev = NO;
-        WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
-        if (task) {
-            CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("get-task-allow"), NULL);
-            hasDev = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)v);
-            if (v) CFRelease(v);
-            CFRelease(task);
+        int machCheck = HDMachLookupStatus("com.apple.siri.VoiceShortcuts.xpc");
+        NSString *snapshot = WCHDSignatureSnapshot();
+        NSString *hint = @"";
+        if (code == 4097) {
+            BOOL hasGroup = WCEntitledAppGroupsCompat().count > 0;
+            hint = hasGroup
+                ? @"; 已带 App Groups 仍被拒：iOS 27 上沙盒类 entitlement 常只在开发签名/已注册的 App Group 下生效，建议用 Xcode 开发证书直装同一份代码做对比"
+                : @"; 没有 App Groups（iOS 27 对沙盒类 entitlement 的常见要求），补 com.apple.security.application-groups 再签";
         }
-        NSString *hint = (code == 4097 && !hasSiri && !hasDev)
-            ? @"; 缺少 com.apple.developer.siri（或开发证书 get-task-allow）"
-            : @"";
-        NSString *msg = [NSString stringWithFormat:@"%@ [sb=%d siri=%d dev=%d proto=%d%@]",
-                         err ?: @"VoiceShortcuts XPC 失败", machCheck,
-                         hasSiri ? 1 : 0, hasDev ? 1 : 0, hasProto ? 1 : 0, hint];
+        NSString *msg = [NSString stringWithFormat:@"%@ [sb=%d %@]%@",
+                         err ?: @"VoiceShortcuts XPC 失败", machCheck, snapshot, hint];
         HDLog(@"连接失败：%@ (bundle=%@)", msg, NSBundle.mainBundle.bundleIdentifier ?: @"?");
         if (outError) *outError = msg;
         HDSetStatus([@"连接失败：" stringByAppendingString:msg]);
@@ -1382,6 +1416,7 @@ NSArray<NSString *> *WCHDListDirectory(NSString *path, NSString **error) { if (e
 BOOL WCHDIsAccessible(NSString *path) { return NO; }
 BOOL WCHDHasSiriEntitlement(void) { return NO; }
 BOOL WCHDHasCarrier(void) { return NO; }
+NSString *WCHDSignatureSnapshot(void) { return @"仅支持 iOS 真机"; }
 BOOL WCHDSetCarrierFromURL(NSURL *url, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
 BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
 NSString *WCHDDiagnosticReport(void) { return @"仅支持 iOS 真机"; }

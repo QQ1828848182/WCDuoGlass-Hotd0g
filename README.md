@@ -190,7 +190,27 @@ xcodebuild -project WCDuoGlass.xcodeproj -scheme WCDuoGlass \
 
 | 现象 | 原因 / 处理 |
 |---|---|
-| XPC `NSCocoaErrorDomain 4097` | 签名没有 `com.apple.developer.siri`，或不是可用的开发证书。换带 Siri 的证书 / entitlements；或先确认不是「装进了 LiveContainer」 |
+| XPC `NSCocoaErrorDomain 4097` | 先看诊断里的 `签名权限快照`（`siri` / `dev` / `appid` / `groups`）|
+
+### 签名：4097 的判定表
+
+App 内诊断会打印一行 `签名权限快照`，对照下表：
+
+| 快照 | 含义 | 处理 |
+|---|---|---|
+| `siri=1 dev=1` | Xcode 开发签名 | 正常应能连上；若仍 4097，看 `appid` 是否是 `TEAMID.com.example.wcduoglass`（不是则签名时 bundle id 被改写） |
+| `siri=1 dev=0 groups=<有>` | 自签证书 + 声明了 Siri 与 App Group | 需确认 **.mobileprovision 里也有 `com.apple.developer.siri`**；另：iOS 27 上沙盒类 entitlement 常在「开发签名」时才完全放行，第三方签名器强写 entitlements 不一定算数 |
+| `siri=1 dev=0 groups=(空)` | 自签证书但没带 App Group | 签名时带上 `com.apple.security.application-groups` |
+| `siri=0` | entitlement 被签名工具剥掉了 | 换证书 / 换签名器，或先用 `WCDuoGlass-2.0.2-Hotd0g-unsigned.ipa` 让签名器自己填 |
+
+自查 `.mobileprovision`：
+
+```bash
+security cms -D -i your.mobileprovision | grep -A2 "com.apple.developer.siri"
+# 应输出 <key>com.apple.developer.siri</key><true/>
+```
+
+`WCDuoGlass-signed.entitlements` 是给签名器用的示例：把 `TEAMID` 换成你的 Team ID、bundle id 改成 profiles 里的 App ID 即可。
 | 「没有可用的 FileProvider 载体」 | 设备没启用 iCloud Drive / 文件 App；先在「文件」App 里打开 iCloud 云盘，或登录 iCloud |
 | 容器找不到 | 微信没装 / 没登录过；或 hotd0g 授权被拒（看诊断里 `Containers/Data/Application` 是否打勾） |
 | 定位到 mmexpt 但读写失败 | 目录扩展没覆盖到子文件；把诊断日志发出来看三条路线各自的 errno |
