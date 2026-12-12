@@ -161,7 +161,7 @@ private struct DiagnosticView: View {
                         }
 
                         if !model.carrierReady {
-                            Label("还没有 FileProvider 载体：点上面的按钮，选一个 iCloud 云盘 / 我的 iPhone 里的文件。",
+                            Label("还没有 FileProvider 载体：点「更换载体文件」→ 我的 iPhone → 微信玻璃开关 → 载体.txt。",
                                   systemImage: "exclamationmark.triangle.fill")
                                 .font(.caption)
                                 .foregroundStyle(.orange)
@@ -455,10 +455,12 @@ private struct BackupView: View {
 /// 用「文件」App 选一个 iCloud Drive / 第三方 FileProvider 里的文件，
 /// 把它的书签交给 hotd0g 当载体（书签里带真实的 fp: 标识符）。
 private struct DocumentPicker: UIViewControllerRepresentable {
+    var startDirectory: URL?
     var onPick: @MainActor (URL) -> Void
 
     func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
+        picker.directoryURL = startDirectory
         picker.delegate = context.coordinator
         picker.allowsMultipleSelection = false
         return picker

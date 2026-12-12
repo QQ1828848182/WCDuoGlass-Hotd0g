@@ -797,6 +797,26 @@ static NSArray<NSString *> *HDOwnCarrierDirs(void)
     return dirs;
 }
 
+/// 在 App 自己的 Documents 里放一个文件，尝试拿它当载体。
+/// 普通安装时 App 自己的容器不是 FileProvider 域，书签通常没有 0x2070；
+/// 但打开 UIFileSharingEnabled 后它会在「文件 → 我的 iPhone」里出现，
+/// 用选择器选同一个文件时拿到的就是 FileProvider 书签（有 0x2070）。
+static BOOL HDTryInternalFileCarrier(NSData **outBM, NSString **outBlob)
+{
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSString *docs = [NSHomeDirectory() stringByAppendingPathComponent:@"Documents"];
+    [fm createDirectoryAtPath:docs withIntermediateDirectories:YES attributes:nil error:nil];
+    NSString *path = [docs stringByAppendingPathComponent:@"载体.txt"];
+    if (![fm fileExistsAtPath:path]) {
+        NSString *text = [NSString stringWithFormat:@"WCDuoGlass carrier %@\n", NSUUID.UUID.UUIDString];
+        [text writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    }
+    if ([fm fileExistsAtPath:path] && HDExtractCarrier(path, outBM, outBlob)) return YES;
+    if (HDExtractCarrier(docs, outBM, outBlob)) return YES;
+    HDLog(@"内部载体（Documents/载体.txt）书签没有 fp 标识符——App 自己的容器不是 FileProvider 域，属正常");
+    return NO;
+}
+
 static BOOL HDEnsureCarrier(NSString **outReason)
 {
     HDInitState();
@@ -812,10 +832,15 @@ static BOOL HDEnsureCarrier(NSString **outReason)
     NSString *source = nil;
     NSMutableArray<NSString *> *notes = [NSMutableArray array];
 
+    // 0) 本 App 的 Documents（Files 暴露时可能直接是 FileProvider 域）
+    if (HDTryInternalFileCarrier(&bm, &blob)) {
+        source = @"本 App Documents（自动）";
+    }
+
     // 1) 系统 Mobile Documents（M7C10 主路径：iCloud Drive 已初始化时可用）
     NSString *docs = @"/private/var/mobile/Library/Mobile Documents";
     NSError *docsErr = nil;
-    NSData *docsBM = [[NSURL fileURLWithPath:docs] bookmarkDataWithOptions:0
+    NSData *docsBM = bm ? nil : [[NSURL fileURLWithPath:docs] bookmarkDataWithOptions:0
                                             includingResourceValuesForKeys:nil
                                                              relativeToURL:nil
                                                                      error:&docsErr];

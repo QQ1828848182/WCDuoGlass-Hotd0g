@@ -79,6 +79,7 @@ final class AppModel: ObservableObject {
     @Published var sandboxReady = false
     @Published var carrierReady = false
     @Published var backendStatus = ""
+    @Published var carrierFileURL: URL?
     @Published var exptDirectories: [String] = []
     @Published var selectedDirectory: String?
 
@@ -103,7 +104,20 @@ final class AppModel: ObservableObject {
         let info = ProcessInfo.processInfo
         systemDescription = "\(info.operatingSystemVersionString) · \(Self.deviceModel())"
         refreshBackups()
+        prepareCarrierFile()
         restoreCarrier()
+    }
+
+    /// 在 Documents 里放一个「载体.txt」：打开 UIFileSharingEnabled 后它会出现在
+    /// 「文件 → 我的 iPhone → 微信玻璃开关」里，用选择器选它就能拿到 FileProvider 书签。
+    private func prepareCarrierFile() {
+        let fm = FileManager.default
+        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+        let url = docs.appendingPathComponent("载体.txt")
+        if !fm.fileExists(atPath: url.path) {
+            try? "WCDuoGlass carrier file\n".write(to: url, atomically: true, encoding: .utf8)
+        }
+        carrierFileURL = url
     }
 
     /// 恢复上次用户选择的载体书签（App 自己保存的 NSData）。
