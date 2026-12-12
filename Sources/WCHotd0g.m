@@ -433,7 +433,9 @@ static BOOL HDResolveBookmark(NSData *bm, NSString **outURL, NSData **outScope,
     return scope.length > 0;
 }
 
-#pragma mark - 书签序列化（与 Hotd0gShim 字节级一致）static uint32_t HDRead32(NSData *d, NSUInteger off, BOOL *ok)
+#pragma mark - 书签序列化（与 Hotd0gShim 字节级一致）
+
+static uint32_t HDRead32(NSData *d, NSUInteger off, BOOL *ok)
 {
     if (off + 4 > d.length) { *ok = NO; return 0; }
     uint32_t v = 0;
