@@ -692,6 +692,9 @@ static NSArray<NSString *> *HDOwnCarrierDirs(void)
         [dirs addObject:[home stringByAppendingPathComponent:@"Library/Mobile Documents"]];
         [dirs addObject:[home stringByAppendingPathComponent:@"Documents"]];
     }
+    // 本 App 若带 iCloud Documents 能力，自己的 ubiquity 容器也是 FileProvider 载体。
+    NSURL *ubiquity = [NSFileManager.defaultManager URLForUbiquityContainerIdentifier:nil];
+    if (ubiquity.path.length) [dirs addObject:ubiquity.path];
     id groups = nil;
     WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
     if (task) {
@@ -786,6 +789,85 @@ static BOOL HDEnsureCarrier(NSString **outReason)
     HDSetStatus([NSString stringWithFormat:@"可用（载体：%@）", source ?: @"FileProvider"]);
     HDLog(@"载体就绪：%@", source ?: @"FileProvider");
     return YES;
+}
+
+#pragma mark - 用户选择的载体
+
+BOOL WCHDHasCarrier(void)
+{
+    HDInitState();
+    [gHDLock lock];
+    BOOL ok = (gHDCarrierBM.length > 0 && gHDCarrierBlob.length > 0);
+    [gHDLock unlock];
+    return ok;
+}
+
+BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString **_Nullable why)
+{
+    if (!bookmark.length) {
+        if (why) *why = @"书签为空";
+        return NO;
+    }
+    NSData *rec = HDRecordFor(bookmark, 0x2070);
+    NSString *fpid = rec.length ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
+    NSString *blob = nil;
+    if (!HDParseFPBlob(fpid, &blob)) {
+        if (why) *why = [NSString stringWithFormat:@"书签里没有 fp: 标识符（0x2070 记录 %lu 字节）",
+                         (unsigned long)rec.length];
+        return NO;
+    }
+
+    HDInitState();
+    [gHDLock lock];
+    gHDCarrierBM = bookmark;
+    gHDCarrierBlob = blob;
+    gHDCarrierSource = @"用户选择（文件 App）";
+    [gHDFailed removeAllObjects];
+    gHDLastFailure = 0;
+    [gHDLock unlock];
+
+    atomic_store(&gHDAvailable, 0);
+    HDSetStatus([NSString stringWithFormat:@"可用（载体：用户选择，blob %lu 字节）",
+                 (unsigned long)blob.length]);
+    HDLog(@"手动载体已设置：blob %lu 字节", (unsigned long)blob.length);
+    return YES;
+}
+
+BOOL WCHDSetCarrierFromURL(NSURL *url, NSString **_Nullable why)
+{
+    if (!url) {
+        if (why) *why = @"URL 为空";
+        return NO;
+    }
+    BOOL scoped = [url startAccessingSecurityScopedResource];
+
+    NSError *err = nil;
+    NSData *bm = [url bookmarkDataWithOptions:0
+               includingResourceValuesForKeys:nil
+                                relativeToURL:nil
+                                        error:&err];
+    if (!bm.length) {
+        // 有些 FileProvider 只接受 security-scope 书签
+        err = nil;
+        bm = [url bookmarkDataWithOptions:(1UL << 11) // NSURLBookmarkCreationWithSecurityScope
+               includingResourceValuesForKeys:nil
+                                relativeToURL:nil
+                                        error:&err];
+    }
+    if (!bm.length) {
+        if (scoped) [url stopAccessingSecurityScopedResource];
+        if (why) {
+            *why = err ? [NSString stringWithFormat:@"生成书签失败：%@ %ld",
+                          err.domain, (long)err.code] : @"生成书签失败";
+        }
+        return NO;
+    }
+
+    BOOL ok = WCHDSetCarrierBookmark(bm, why);
+    if (!ok && why && !(*why).length) *why = @"书签里没有 fp: 标识符";
+    // 书签本身留下来即可；文件访问可以在下次需要时再开。
+    if (scoped) [url stopAccessingSecurityScopedResource];
+    return ok;
 }
 
 #pragma mark - 三条授权路线
@@ -1299,6 +1381,9 @@ BOOL WCHDEnsureAccess(NSString *path, NSString **method) { if (method) *method =
 NSArray<NSString *> *WCHDListDirectory(NSString *path, NSString **error) { if (error) *error = @"仅支持 iOS 真机"; return nil; }
 BOOL WCHDIsAccessible(NSString *path) { return NO; }
 BOOL WCHDHasSiriEntitlement(void) { return NO; }
+BOOL WCHDHasCarrier(void) { return NO; }
+BOOL WCHDSetCarrierFromURL(NSURL *url, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
+BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
 NSString *WCHDDiagnosticReport(void) { return @"仅支持 iOS 真机"; }
 
 #endif

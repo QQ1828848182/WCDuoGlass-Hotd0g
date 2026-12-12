@@ -77,6 +77,8 @@ final class AppModel: ObservableObject {
     // 诊断
     @Published var systemDescription = ""
     @Published var sandboxReady = false
+    @Published var carrierReady = false
+    @Published var backendStatus = ""
     @Published var exptDirectories: [String] = []
     @Published var selectedDirectory: String?
 
@@ -95,10 +97,52 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var lastError: String?
 
+    private static let carrierKey = "wcduoglass.carrierBookmark"
+
     init() {
         let info = ProcessInfo.processInfo
         systemDescription = "\(info.operatingSystemVersionString) · \(Self.deviceModel())"
         refreshBackups()
+        restoreCarrier()
+    }
+
+    /// 恢复上次用户选择的载体书签（App 自己保存的 NSData）。
+    private func restoreCarrier() {
+        guard let data = UserDefaults.standard.data(forKey: Self.carrierKey) else { return }
+        var why: NSString?
+        if WCHDSetCarrierBookmark(data, &why) {
+            carrierReady = true
+        } else {
+            append("已保存的载体书签不可用：\(why as String? ?? "未知")")
+        }
+    }
+
+    /// 用「文件」App 里选中的文件当载体：生成书签 → 取出真实 fp: 标识符。
+    func applyCarrier(url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+
+        guard let bookmark = try? url.bookmarkData(options: [],
+                                                   includingResourceValuesForKeys: nil,
+                                                   relativeTo: nil) else {
+            lastError = "生成书签失败"
+            appendSection("载体", "无法为 \(url.lastPathComponent) 生成书签")
+            return
+        }
+
+        var why: NSString?
+        if WCHDSetCarrierBookmark(bookmark, &why) {
+            UserDefaults.standard.set(bookmark, forKey: Self.carrierKey)
+            carrierReady = true
+            lastError = nil
+            appendSection("载体", "已记录用户选择的载体：
+\(url.path)")
+            Task { await probeSandbox() }
+        } else {
+            lastError = "载体不可用"
+            appendSection("载体", "这个文件的书签里没有 FileProvider 标识符：
+\(why as String? ?? "未知")")
+        }
     }
 
     private static func deviceModel() -> String {
@@ -144,6 +188,8 @@ final class AppModel: ObservableObject {
             return (ok, report as String? ?? "（无诊断输出）")
         }.value
         sandboxReady = result.0
+        carrierReady = WCHDHasCarrier()
+        backendStatus = WCBackendStatus()
         appendSection("后端能力（hotd0g）", result.1)
         if !result.0 { lastError = "hotd0g 后端不可用" }
     }

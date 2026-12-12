@@ -86,8 +86,12 @@
 
 1. `/private/var/mobile/Library/Mobile Documents`（iCloud Drive 已初始化时）；
 2. `Mobile Documents/com~apple~CloudDocs` 及其子目录（深度 ≤ 2）；
-3. 本 App 本来就有权限的目录：自己的 `Library/Mobile Documents`、
+3. 本 App 本来就有权限的目录：自己的 iCloud 容器、`Documents`、
    App Group 容器里的 `File Provider Storage`。
+
+自动发现失败时，在「诊断」页点 **「选择载体文件（iCloud Drive）」**，用「文件」App
+选一个 iCloud Drive 或「我的 iPhone」里的任意文件 —— 它的书签里就带着真实的 `fp:` 标识符。
+选择会被存进 UserDefaults（`wcduoglass.carrierBookmark`），下次启动自动恢复。
 
 > 设备上必须启用过 iCloud Drive / 文件 App，或至少存在一个 FileProvider 载体。
 > 这是 hotd0g 链的硬性前提，工具没法凭空造出真实 blob。
