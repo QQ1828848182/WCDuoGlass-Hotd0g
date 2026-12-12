@@ -111,7 +111,7 @@ for p in glob.glob(os.path.join(ROOT, "*.plist")):
 proj = os.path.join(ROOT, "project.yml")
 if os.path.exists(proj):
     text = open(proj, encoding="utf-8").read()
-    for key in ("PRODUCT_BUNDLE_IDENTIFIER", "CODE_SIGN_ENTITLEMENTS", "SWIFT_OBJC_BRIDGING_HEADER"):
+    for key in ("PRODUCT_BUNDLE_IDENTIFIER", "INFOPLIST_FILE", "SWIFT_OBJC_BRIDGING_HEADER"):
         if key not in text:
             errors.append(f"project.yml: 缺少 {key}")
 

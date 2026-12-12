@@ -1,6 +1,4 @@
 import SwiftUI
-import UIKit
-import UniformTypeIdentifiers
 
 struct ContentView: View {
     @ObservedObject var model: AppModel
@@ -106,7 +104,6 @@ private struct BusyRow: View {
 
 private struct DiagnosticView: View {
     @ObservedObject var model: AppModel
-    @State private var showCarrierPicker = false
 
     var body: some View {
         NavigationStack {
@@ -123,7 +120,7 @@ private struct DiagnosticView: View {
                     }
 
                     SectionCard(title: "沙盒能力", systemImage: "lock.open") {
-                        Text("本工具依赖 hotd0g 沙盒逃逸（iOS 15.0 – 27.3 RC）：siriactionsd 书签解析 + PhotosFileProvider / LocalStorage。需要签名带 com.apple.developer.siri，不需要 App Group。")
+                        Text("本工具依赖 hotd0g 沙盒逃逸（iOS 15.0 – 27.3 RC）：siriactionsd 书签解析 + PhotosFileProvider / LocalStorage。必须在 LiveContainer 容器里运行（普通安装连不上 VoiceShortcuts XPC）。")
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                         Button {
@@ -142,17 +139,6 @@ private struct DiagnosticView: View {
                                 .foregroundStyle(.green)
                         }
 
-                        Button {
-                            showCarrierPicker = true
-                        } label: {
-                            Label(model.carrierReady ? "更换载体文件" : "选择载体文件（iCloud Drive）",
-                                  systemImage: "folder.badge.plus")
-                                .frame(maxWidth: .infinity)
-                        }
-                        .buttonStyle(.bordered)
-                        .disabled(model.busy)
-                        .accessibilityLabel("选择一个 FileProvider 文件作为载体")
-
                         if !model.backendStatus.isEmpty {
                             Text(model.backendStatus)
                                 .font(.caption)
@@ -160,12 +146,6 @@ private struct DiagnosticView: View {
                                 .textSelection(.enabled)
                         }
 
-                        if !model.carrierReady {
-                            Label("还没有 FileProvider 载体：点「更换载体文件」→ 我的 iPhone → 微信玻璃开关 → 载体.txt。",
-                                  systemImage: "exclamationmark.triangle.fill")
-                                .font(.caption)
-                                .foregroundStyle(.orange)
-                        }
                     }
 
                     SectionCard(title: "微信实验目录", systemImage: "folder") {
@@ -207,9 +187,6 @@ private struct DiagnosticView: View {
                 .padding(16)
             }
             .navigationTitle("诊断")
-        }
-        .sheet(isPresented: $showCarrierPicker) {
-            DocumentPicker { url in model.applyCarrier(url: url) }
         }
     }
 }
@@ -449,35 +426,3 @@ private struct BackupView: View {
     }
 }
 
-
-// MARK: - 载体选择
-
-/// 用「文件」App 选一个 iCloud Drive / 第三方 FileProvider 里的文件，
-/// 把它的书签交给 hotd0g 当载体（书签里带真实的 fp: 标识符）。
-private struct DocumentPicker: UIViewControllerRepresentable {
-    var startDirectory: URL?
-    var onPick: @MainActor (URL) -> Void
-
-    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
-        let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: false)
-        picker.directoryURL = startDirectory
-        picker.delegate = context.coordinator
-        picker.allowsMultipleSelection = false
-        return picker
-    }
-
-    func updateUIViewController(_ controller: UIDocumentPickerViewController, context: Context) {}
-
-    func makeCoordinator() -> Coordinator { Coordinator(onPick: onPick) }
-
-    final class Coordinator: NSObject, UIDocumentPickerDelegate {
-        private let onPick: @MainActor (URL) -> Void
-        init(onPick: @escaping @MainActor (URL) -> Void) { self.onPick = onPick }
-
-        func documentPicker(_ controller: UIDocumentPickerViewController,
-                            didPickDocumentsAt urls: [URL]) {
-            guard let url = urls.first else { return }
-            Task { @MainActor in onPick(url) }
-        }
-    }
-}

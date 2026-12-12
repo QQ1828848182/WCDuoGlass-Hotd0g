@@ -38,20 +38,7 @@ NSArray<NSString *> *_Nullable WCHDListDirectory(NSString *path, NSString *_Null
 /// path 当前是否真的可打开（open/opendir 实测，不申请新授权）。
 BOOL WCHDIsAccessible(NSString *path);
 
-/// 本 App 是否有 com.apple.developer.siri（VoiceShortcuts XPC 在部分证书上要求）。
-BOOL WCHDHasSiriEntitlement(void);
-
-/// 用「文件」App 选择的 URL 设置载体。UIDocumentPicker 返回的 URL 自带安全作用域，
-/// 从这里生成的书签包含真实的 fp: 标识符（iCloud Drive / 第三方 FileProvider 均可）。
-BOOL WCHDSetCarrierFromURL(NSURL *url, NSString *_Nullable *_Nullable why);
-
-/// 恢复上次保存的载体书签（App 里持久化的 NSData）。
-BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString *_Nullable *_Nullable why);
-
-/// 是否已经有可用载体（用户选择或自动发现）。
-BOOL WCHDHasCarrier(void);
-
-/// 一行签名权限快照（application-identifier / siri / get-task-allow / app groups）。
+/// 一行运行环境快照（bundle / appid / get-task-allow / app groups / 是否在 LiveContainer 中）。
 NSString *WCHDSignatureSnapshot(void);
 
 /// 生成一份人类可读的后端诊断报告（连接、entitlement、载体、三条路线实测）。

@@ -184,17 +184,6 @@ static int HDMachLookupStatus(const char *service)
     return fn(getpid(), "mach-lookup", 2, service);
 }
 
-BOOL WCHDHasSiriEntitlement(void)
-{
-    WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
-    if (!task) return NO;
-    CFTypeRef val = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.developer.siri"), NULL);
-    CFRelease(task);
-    if (!val) return NO;
-    BOOL ok = (CFGetTypeID(val) == CFBooleanGetTypeID()) && CFBooleanGetValue((CFBooleanRef)val);
-    CFRelease(val);
-    return ok;
-}
 
 /// App Groups 列表（诊断用，和 WCSandbox 的 WCEntitledAppGroups 等价）。
 static NSArray<NSString *> *WCEntitledAppGroupsCompat(void)
@@ -225,45 +214,16 @@ static BOOL HDBoolEnt(CFStringRef key)
     return ok;
 }
 
-/// 读 App 包里签名时嵌入的 provisioning profile（embedded.mobileprovision）。
-/// 里面的 entitlements 是一段明文 XML，可以直接按字符串查。
-static NSData *HDEmbeddedProfile(void)
+/// LiveContainer 会把 Guest App 的家目录嵌在宿主 App 的 Documents 下：
+///   /var/mobile/Containers/Data/Application/<LC-UUID>/Documents/Data/Application/<guest-UUID>
+static BOOL HDRunningInLiveContainer(void)
 {
-    NSString *path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
-    if (!path.length) {
-        path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"embedded.mobileprovision"];
-        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
-    }
-    return [NSData dataWithContentsOfFile:path];
+    NSString *home = NSHomeDirectory() ?: @"";
+    if ([home containsString:@"/Documents/Data/Application/"]) return YES;
+    NSString *tmp = NSTemporaryDirectory() ?: @"";
+    return [tmp containsString:@"/Documents/Data/Application/"];
 }
 
-static BOOL HDProfileContains(NSString *text)
-{
-    NSData *d = HDEmbeddedProfile();
-    if (!d.length || !text.length) return NO;
-    NSString *s = [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding];
-    return [s containsString:text];
-}
-
-/// profile 里的 application-identifier（同一个明文 XML，形如 TEAMID.bundle.id）。
-static NSString *HDProfileAppID(void)
-{
-    NSData *d = HDEmbeddedProfile();
-    if (!d.length) return nil;
-    NSString *s = [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding];
-    NSRange r = [s rangeOfString:@"<key>application-identifier</key>"];
-    if (r.location == NSNotFound) return nil;
-    NSRange tail = NSMakeRange(r.location, MIN((NSUInteger)400, s.length - r.location));
-    NSString *chunk = [s substringWithRange:tail];
-    NSRange a = [chunk rangeOfString:@"<string>"];
-    NSRange b = [chunk rangeOfString:@"</string>"];
-    if (a.location == NSNotFound || b.location == NSNotFound || b.location <= a.location + a.length) return nil;
-    NSRange v = NSMakeRange(a.location + a.length, b.location - a.location - a.length);
-    return [chunk substringWithRange:v];
-}
-
-/// 一行文本：siri / get-task-allow / application-identifier / team / 签名类型。
-/// 用来判断 4097 是「权限没带上」还是「系统层面不允许」。
 NSString *WCHDSignatureSnapshot(void)
 {
     WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
@@ -276,23 +236,15 @@ NSString *WCHDSignatureSnapshot(void)
         v = SecTaskCopyValueForEntitlement(task, CFSTR("com.apple.security.application-groups"), NULL);
         if (v) {
             NSArray *list = [(__bridge id)v isKindOfClass:NSArray.class] ? (__bridge NSArray *)v : nil;
-            if (list.count) groups = [list componentsJoinedByString:@","];
-            else groups = @"(空)";
+            groups = list.count ? [list componentsJoinedByString:@","] : @"(空)";
             CFRelease(v);
         }
         CFRelease(task);
     }
-    BOOL profSiri = HDProfileContains(@"com.apple.developer.siri");
-    NSString *profAppID = HDProfileAppID() ?: @"?";
-    NSString *bundle = NSBundle.mainBundle.bundleIdentifier ?: @"?";
-    BOOL match = [appid hasSuffix:bundle] || [profAppID hasSuffix:bundle];
-    return [NSString stringWithFormat:@"siri=%d dev=%d profile_siri=%d profile_appid=%@ appid=%@ match=%@ groups=%@",
-            WCHDHasSiriEntitlement() ? 1 : 0,
-            HDBoolEnt(CFSTR("get-task-allow")) ? 1 : 0,
-            profSiri ? 1 : 0,
-            profAppID,
+    return [NSString stringWithFormat:@"appid=%@ dev=%d runtime=%@ groups=%@",
             appid,
-            match ? @"1" : @"0",
+            HDBoolEnt(CFSTR("get-task-allow")) ? 1 : 0,
+            HDRunningInLiveContainer() ? @"LiveContainer" : @"普通安装",
             groups];
 }
 
@@ -416,14 +368,10 @@ static BOOL HDConnect(NSString *_Nullable *outError)
         NSString *snapshot = WCHDSignatureSnapshot();
         NSString *hint = @"";
         if (code == 4097) {
-            BOOL profSiri = HDProfileContains(@"com.apple.developer.siri");
-            BOOL hasGroup = WCEntitledAppGroupsCompat().count > 0;
-            if (!profSiri) {
-                hint = @"; embedded.mobileprovision 里没有 com.apple.developer.siri —— 签名器把 entitlement 写进了二进制，但没有 profile 授权，系统不采信。换带 Siri 的 profile / 用 Xcode 开发签名";
-            } else if (!hasGroup) {
-                hint = @"; profile 有 Siri、但没有 App Groups，补 com.apple.security.application-groups 再签";
+            if (!HDRunningInLiveContainer()) {
+                hint = @"; 本工具需要在 LiveContainer 容器里运行：普通签名会让 VoiceShortcuts XPC 在 resume 时被内核中断";
             } else {
-                hint = @"; profile 与二进制都有 Siri 仍被拒：iOS 27 对这类沙盒 entitlement 只在开发签名下完全放行，建议用 Xcode 开发证书直装同一份代码对比";
+                hint = @"; 已在 LiveContainer 中仍被拒：确认 LC 本体是开发签名（get-task-allow=1），并重启 App 再试";
             }
         }
         NSString *msg = [NSString stringWithFormat:@"%@ [sb=%d %@]%@",
@@ -903,85 +851,6 @@ static BOOL HDEnsureCarrier(NSString **outReason)
     return YES;
 }
 
-#pragma mark - 用户选择的载体
-
-BOOL WCHDHasCarrier(void)
-{
-    HDInitState();
-    [gHDLock lock];
-    BOOL ok = (gHDCarrierBM.length > 0 && gHDCarrierBlob.length > 0);
-    [gHDLock unlock];
-    return ok;
-}
-
-BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString **_Nullable why)
-{
-    if (!bookmark.length) {
-        if (why) *why = @"书签为空";
-        return NO;
-    }
-    NSData *rec = HDRecordFor(bookmark, 0x2070);
-    NSString *fpid = rec.length ? [[NSString alloc] initWithData:rec encoding:NSUTF8StringEncoding] : nil;
-    NSString *blob = nil;
-    if (!HDParseFPBlob(fpid, &blob)) {
-        if (why) *why = [NSString stringWithFormat:@"书签里没有 fp: 标识符（0x2070 记录 %lu 字节）",
-                         (unsigned long)rec.length];
-        return NO;
-    }
-
-    HDInitState();
-    [gHDLock lock];
-    gHDCarrierBM = bookmark;
-    gHDCarrierBlob = blob;
-    gHDCarrierSource = @"用户选择（文件 App）";
-    [gHDFailed removeAllObjects];
-    gHDLastFailure = 0;
-    [gHDLock unlock];
-
-    atomic_store(&gHDAvailable, 0);
-    HDSetStatus([NSString stringWithFormat:@"可用（载体：用户选择，blob %lu 字节）",
-                 (unsigned long)blob.length]);
-    HDLog(@"手动载体已设置：blob %lu 字节", (unsigned long)blob.length);
-    return YES;
-}
-
-BOOL WCHDSetCarrierFromURL(NSURL *url, NSString **_Nullable why)
-{
-    if (!url) {
-        if (why) *why = @"URL 为空";
-        return NO;
-    }
-    BOOL scoped = [url startAccessingSecurityScopedResource];
-
-    NSError *err = nil;
-    NSData *bm = [url bookmarkDataWithOptions:0
-               includingResourceValuesForKeys:nil
-                                relativeToURL:nil
-                                        error:&err];
-    if (!bm.length) {
-        // 有些 FileProvider 只接受 security-scope 书签
-        err = nil;
-        bm = [url bookmarkDataWithOptions:(1UL << 11) // NSURLBookmarkCreationWithSecurityScope
-               includingResourceValuesForKeys:nil
-                                relativeToURL:nil
-                                        error:&err];
-    }
-    if (!bm.length) {
-        if (scoped) [url stopAccessingSecurityScopedResource];
-        if (why) {
-            *why = err ? [NSString stringWithFormat:@"生成书签失败：%@ %ld",
-                          err.domain, (long)err.code] : @"生成书签失败";
-        }
-        return NO;
-    }
-
-    BOOL ok = WCHDSetCarrierBookmark(bm, why);
-    if (!ok && why && !(*why).length) *why = @"书签里没有 fp: 标识符";
-    // 书签本身留下来即可；文件访问可以在下次需要时再开。
-    if (scoped) [url stopAccessingSecurityScopedResource];
-    return ok;
-}
-
 #pragma mark - 三条授权路线
 
 static BOOL HDProbeProvider(NSString *provider, NSString *domain, NSString *item,
@@ -1418,53 +1287,11 @@ NSString *WCHDDiagnosticReport(void)
     [out appendString:@"── 环境 ──\n"];
     [out appendFormat:@"系统：%@\n", NSProcessInfo.processInfo.operatingSystemVersionString];
     [out appendFormat:@"Bundle：%@\n", NSBundle.mainBundle.bundleIdentifier ?: @"?"];
-    BOOL siri = WCHDHasSiriEntitlement();
-    BOOL dev = NO;
-    WCTaskRef task = SecTaskCreateFromSelf(kCFAllocatorDefault);
-    if (task) {
-        CFTypeRef v = SecTaskCopyValueForEntitlement(task, CFSTR("get-task-allow"), NULL);
-        dev = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)v);
-        if (v) CFRelease(v);
-        CFRelease(task);
-    }
-    [out appendFormat:@"com.apple.developer.siri（二进制）：%@\n", siri ? @"有" : @"没有"];
-    [out appendFormat:@"get-task-allow（二进制）：%@\n", dev ? @"有" : @"没有"];
-
-    [out appendString:@"\n── 签名 profile ──\n"];
-    NSData *prof = HDEmbeddedProfile();
-    [out appendFormat:@"embedded.mobileprovision：%@\n", prof.length ? @"有" : @"没有（重新签名时没有嵌入 profile）"];
-    if (prof.length) {
-        BOOL pSiri = HDProfileContains(@"com.apple.developer.siri");
-        [out appendFormat:@"profile 里的 com.apple.developer.siri：%@\n", pSiri ? @"有" : @"没有"];
-        [out appendFormat:@"profile 的 application-identifier：%@\n", HDProfileAppID() ?: @"?"];
-        [out appendFormat:@"App 的 bundle id：%@\n", NSBundle.mainBundle.bundleIdentifier ?: @"?"];
-        if (!pSiri) {
-            [out appendString:@"→ profile 没有 Siri：签名器写进二进制的 entitlement 不会生效，\n"
-                              @"  XPC 会在 resume 时被内核中断（4097）。\n"];
-        }
-        NSString *profID = HDProfileAppID();
-        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
-        if (profID.length && bundleID.length && ![profID hasSuffix:bundleID]) {
-            [out appendFormat:@"→ ⚠️ profile 的 App ID（%@）与 App 的 bundle id（%@）不一致。\n"
-                              @"  这种签名在 iOS 上属于「App 身份不成立」：container / entitlement 仍然写在二进制里，\n"
-                              @"  但系统级服务（含 VoiceShortcuts XPC）会按 App ID 核对调用方，通常直接中断连接。\n"
-                              @"  处理：用你自己的 App ID 重签，或让签名器把 bundle id 改成 profile 的 App ID。\n",
-                              profID, bundleID];
-        }
-    }
+    [out appendFormat:@"运行环境：%@\n", HDRunningInLiveContainer() ? @"LiveContainer 容器" : @"普通安装（本工具需要在 LiveContainer 里运行）"];
+    [out appendFormat:@"get-task-allow：%d\n", HDBoolEnt(CFSTR("get-task-allow")) ? 1 : 0];
+    [out appendFormat:@"环境快照：%@\n", WCHDSignatureSnapshot()];
     [out appendFormat:@"mach-lookup sandbox_check：%d\n", HDMachLookupStatus("com.apple.siri.VoiceShortcuts.xpc")];
 
-    // 守护进程的 launchd 配置：如果有 RequireEntitlement，能直接看出它要求什么。
-    NSData *ldData = [NSData dataWithContentsOfFile:@"/System/Library/LaunchDaemons/com.apple.siriactionsd.plist"];
-    if (ldData.length) {
-        id ld = [NSPropertyListSerialization propertyListWithData:ldData options:0 format:nil error:nil];
-        if ([ld isKindOfClass:NSDictionary.class]) {
-            [out appendFormat:@"siriactionsd ProgramArguments：%@\n", ld[@"ProgramArguments"] ?: @"-"];
-            [out appendFormat:@"siriactionsd MachServices：%@\n", ld[@"MachServices"] ?: @"-"];
-        }
-    } else {
-        [out appendFormat:@"siriactionsd launchd plist：读不到（errno=%d）\n", errno];
-    }
     [out appendFormat:@"VCVoiceShortcutManagerXPCInterface：%@\n",
         NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") ? @"存在" : @"不存在（用本地协议）"];
 
@@ -1502,8 +1329,8 @@ NSString *WCHDDiagnosticReport(void)
     }
 
     if (!connected) {
-        [out appendString:@"\n失败多半是签名问题：VoiceShortcuts XPC 需要 com.apple.developer.siri，"
-                          @"或带 get-task-allow 的开发证书。\n"];
+        [out appendString:@"\n连接失败时先确认：本工具必须在 LiveContainer 容器里运行，\n"
+                          @"且 LiveContainer 本体是开发签名（get-task-allow=1）。\n"];
     }
 
     NSString *log = WCHDLogText();
@@ -1527,11 +1354,7 @@ BOOL WCHDProbe(NSString **reason) { if (reason) *reason = @"仅支持 iOS 真机
 BOOL WCHDEnsureAccess(NSString *path, NSString **method) { if (method) *method = @"仅支持 iOS 真机"; return NO; }
 NSArray<NSString *> *WCHDListDirectory(NSString *path, NSString **error) { if (error) *error = @"仅支持 iOS 真机"; return nil; }
 BOOL WCHDIsAccessible(NSString *path) { return NO; }
-BOOL WCHDHasSiriEntitlement(void) { return NO; }
-BOOL WCHDHasCarrier(void) { return NO; }
 NSString *WCHDSignatureSnapshot(void) { return @"仅支持 iOS 真机"; }
-BOOL WCHDSetCarrierFromURL(NSURL *url, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
-BOOL WCHDSetCarrierBookmark(NSData *bookmark, NSString **why) { if (why) *why = @"仅支持 iOS 真机"; return NO; }
 NSString *WCHDDiagnosticReport(void) { return @"仅支持 iOS 真机"; }
 
 #endif

@@ -66,19 +66,21 @@ hotd0g 的扩展由进程持有，没有句柄也不能单独释放，所以 2.0
 `HDEnsureCarrier()` 只接受**真实的** `fp:` 标识符（`0x2070` 记录以 `fp:/` 开头），
 从中取出 blob，然后把整条记录换成伪造的 provider/domain/item 再用 `HDRebuildWithKey` 重建书签。
 
-候选顺序：
+候选顺序（全自动，不再有手动选文件）：
 
-1. `/private/var/mobile/Library/Mobile Documents`
-2. `Mobile Documents/com~apple~CloudDocs`、`Mobile Documents` 子目录（深度 2，最多 16 个）
-3. 本 App 自己的 `Library/Mobile Documents`、App Group 的 `File Provider Storage`
+1. 本 App 的 `Documents/载体.txt` —— 在 LiveContainer 里，Documents 属于 Files 的
+   FileProvider 域，书签自带 `fp:` 标识符，这是 2.1 的主路径；
+2. `/private/var/mobile/Library/Mobile Documents`、`com~apple~CloudDocs`；
+3. 本 App 的 iCloud 容器、App Group 的 `File Provider Storage`。
 
-找不到时状态里会明确写「没有可用的 FileProvider 载体」，并附上 Mobile Documents 书签失败的原因。
+找不到时状态里会写明各候选的失败原因（常见 `NSCocoaErrorDomain 260`：沙盒里看不到系统 Mobile Documents）。
 
 ## 与 1.0.2 的兼容点
 
 - `WCExptDirectories` 的返回语义、日志格式、Phase 0 + 全树扫描、预算/超时逻辑不变；
 - 停止条件与「假阴性」修复不变（预算耗尽/超时不会断言 mmexpt 不存在）；
-- `WCBackendProbe` 取代了原来的 App Group / 对照组诊断。
+- `WCBackendProbe` 取代了原来的 App Group / 对照组诊断；
+- 2.1 起诊断里判定「运行环境：LiveContainer 容器 / 普通安装」，普通安装会明确提示必须放进 LC。
 
 ## 尚未验证的部分
 

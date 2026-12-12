@@ -8,12 +8,6 @@ targets:
     type: application
     platform: iOS
     sources: [Sources, Resources]
-    attributes:
-      SystemCapabilities:
-        # hotd0g 不依赖 App Group；保留它只是为了在找 FileProvider 载体时
-        # 顺带检查 App Group 里的 File Provider Storage（可选）。
-        com.apple.ApplicationGroups.iOS:
-          enabled: 1
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.example.wcduoglass
@@ -21,16 +15,14 @@ targets:
         # 填你自己的 Team ID（AltStore/SideStore 会自动覆盖）
         DEVELOPMENT_TEAM: ""
         CODE_SIGN_STYLE: Automatic
-        REGISTER_APP_GROUPS: YES
         GENERATE_INFOPLIST_FILE: NO
         INFOPLIST_FILE: Info.plist
         TARGETED_DEVICE_FAMILY: "1"
         ASSETCATALOG_COMPILER_APPICON_NAME: "AppIcon"
-        MARKETING_VERSION: "2.0.6"
-        CURRENT_PROJECT_VERSION: "7"
+        MARKETING_VERSION: "2.1.0"
+        CURRENT_PROJECT_VERSION: "8"
         SWIFT_VERSION: "5.0"
-        CODE_SIGN_ENTITLEMENTS: WCDuoGlass.entitlements
         SWIFT_OBJC_BRIDGING_HEADER: Sources/Bridge.h
         CLANG_ENABLE_OBJC_ARC: YES
-        # WCHotd0g 用 SecTask 读 entitlement（siri / app groups）
+        # WCHotd0g 用 SecTask 读 get-task-allow / App Groups（诊断用）
         OTHER_LDFLAGS: "-framework Security"

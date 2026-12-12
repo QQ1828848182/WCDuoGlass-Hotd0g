@@ -1,9 +1,0 @@
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-	<!-- 只有 Siri：hotd0g 不需要 App Group。证书没有 App Groups 能力时用这个。 -->
-	<key>com.apple.developer.siri</key>
-	<true/>
-</dict>
-</plist>

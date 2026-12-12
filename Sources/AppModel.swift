@@ -77,9 +77,7 @@ final class AppModel: ObservableObject {
     // 诊断
     @Published var systemDescription = ""
     @Published var sandboxReady = false
-    @Published var carrierReady = false
     @Published var backendStatus = ""
-    @Published var carrierFileURL: URL?
     @Published var exptDirectories: [String] = []
     @Published var selectedDirectory: String?
 
@@ -98,63 +96,10 @@ final class AppModel: ObservableObject {
     @Published var busy = false
     @Published var lastError: String?
 
-    private static let carrierKey = "wcduoglass.carrierBookmark"
-
     init() {
         let info = ProcessInfo.processInfo
         systemDescription = "\(info.operatingSystemVersionString) · \(Self.deviceModel())"
         refreshBackups()
-        prepareCarrierFile()
-        restoreCarrier()
-    }
-
-    /// 在 Documents 里放一个「载体.txt」：打开 UIFileSharingEnabled 后它会出现在
-    /// 「文件 → 我的 iPhone → 微信玻璃开关」里，用选择器选它就能拿到 FileProvider 书签。
-    private func prepareCarrierFile() {
-        let fm = FileManager.default
-        guard let docs = fm.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
-        let url = docs.appendingPathComponent("载体.txt")
-        if !fm.fileExists(atPath: url.path) {
-            try? "WCDuoGlass carrier file\n".write(to: url, atomically: true, encoding: .utf8)
-        }
-        carrierFileURL = url
-    }
-
-    /// 恢复上次用户选择的载体书签（App 自己保存的 NSData）。
-    private func restoreCarrier() {
-        guard let data = UserDefaults.standard.data(forKey: Self.carrierKey) else { return }
-        var why: NSString?
-        if WCHDSetCarrierBookmark(data, &why) {
-            carrierReady = true
-        } else {
-            append("已保存的载体书签不可用：\(why as String? ?? "未知")")
-        }
-    }
-
-    /// 用「文件」App 里选中的文件当载体：生成书签 → 取出真实 fp: 标识符。
-    func applyCarrier(url: URL) {
-        let scoped = url.startAccessingSecurityScopedResource()
-        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
-
-        guard let bookmark = try? url.bookmarkData(options: [],
-                                                   includingResourceValuesForKeys: nil,
-                                                   relativeTo: nil) else {
-            lastError = "生成书签失败"
-            appendSection("载体", "无法为 \(url.lastPathComponent) 生成书签")
-            return
-        }
-
-        var why: NSString?
-        if WCHDSetCarrierBookmark(bookmark, &why) {
-            UserDefaults.standard.set(bookmark, forKey: Self.carrierKey)
-            carrierReady = true
-            lastError = nil
-            appendSection("载体", "已记录用户选择的载体：\n\(url.path)")
-            Task { await probeSandbox() }
-        } else {
-            lastError = "载体不可用"
-            appendSection("载体", "这个文件的书签里没有 FileProvider 标识符：\n\(why as String? ?? "未知")")
-        }
     }
 
     private static func deviceModel() -> String {
@@ -187,10 +132,9 @@ final class AppModel: ObservableObject {
 
     /// 探测 hotd0g 后端：连接 VoiceShortcuts XPC、定位 FileProvider 载体、实测三条路线。
     ///
-    /// hotd0g 不需要 App Group，也不依赖 containermanagerd 的查询令牌：
-    /// 它利用 siriactionsd 的 `resolveBookmarkData:completion:`（缺少 VCAccessSpecifier 检查），
+    /// hotd0g 利用 siriactionsd 的 `resolveBookmarkData:completion:`（缺少 VCAccessSpecifier 检查），
     /// 把书签里的 fp: 标识符换成 PhotosFileProvider 相对穿越 / LocalStorage fid=<inode>。
-    /// 若签名里没有 com.apple.developer.siri，XPC 可能返回 4097。
+    /// 必须在 LiveContainer 容器里运行：进程继承 LC 本体的开发签名，XPC 才不会被内核中断。
     func probeSandbox() async {
         busy = true
         defer { busy = false }
@@ -200,7 +144,6 @@ final class AppModel: ObservableObject {
             return (ok, report as String? ?? "（无诊断输出）")
         }.value
         sandboxReady = result.0
-        carrierReady = WCHDHasCarrier()
         backendStatus = WCBackendStatus()
         appendSection("后端能力（hotd0g）", result.1)
         if !result.0 { lastError = "hotd0g 后端不可用" }
