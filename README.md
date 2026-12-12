@@ -199,7 +199,9 @@ App 内诊断会打印一行 `签名权限快照`，对照下表：
 | 快照 | 含义 | 处理 |
 |---|---|---|
 | `siri=1 dev=1` | Xcode 开发签名 | 正常应能连上；若仍 4097，看 `appid` 是否是 `TEAMID.com.example.wcduoglass`（不是则签名时 bundle id 被改写） |
-| `siri=1 dev=0 groups=<有>` | 自签证书 + 声明了 Siri 与 App Group | 需确认 **.mobileprovision 里也有 `com.apple.developer.siri`**；另：iOS 27 上沙盒类 entitlement 常在「开发签名」时才完全放行，第三方签名器强写 entitlements 不一定算数 |
+| `siri=1 profile_siri=0` | 签名器把 Siri 写进了二进制，但 `.mobileprovision` 没有这条 | **这是共享签名服务最常见的情况**：系统不采信，XPC 在 resume 时被内核中断（4097）。必须换 profile |
+| `siri=1 profile_siri=1 dev=0` | profile 与二进制都有 Siri，但不是开发签名 | iOS 27 上这类 entitlement 常只在开发签名下完全放行 → 用 Xcode / 自己的开发 profile |
+| `appid=UDSKULSZ4V.app.xxxx` 且 `match=0` | application-identifier 被签名服务替换成它自己的 App ID | 用**自己的** App ID 与证书重签 |
 | `siri=1 dev=0 groups=(空)` | 自签证书但没带 App Group | 签名时带上 `com.apple.security.application-groups` |
 | `siri=0` | entitlement 被签名工具剥掉了 | 换证书 / 换签名器，或先用 `WCDuoGlass-2.0.2-Hotd0g-unsigned.ipa` 让签名器自己填 |
 

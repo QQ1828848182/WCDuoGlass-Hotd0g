@@ -225,6 +225,43 @@ static BOOL HDBoolEnt(CFStringRef key)
     return ok;
 }
 
+/// 读 App 包里签名时嵌入的 provisioning profile（embedded.mobileprovision）。
+/// 里面的 entitlements 是一段明文 XML，可以直接按字符串查。
+static NSData *HDEmbeddedProfile(void)
+{
+    NSString *path = [NSBundle.mainBundle pathForResource:@"embedded" ofType:@"mobileprovision"];
+    if (!path.length) {
+        path = [NSBundle.mainBundle.bundlePath stringByAppendingPathComponent:@"embedded.mobileprovision"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) return nil;
+    }
+    return [NSData dataWithContentsOfFile:path];
+}
+
+static BOOL HDProfileContains(NSString *text)
+{
+    NSData *d = HDEmbeddedProfile();
+    if (!d.length || !text.length) return NO;
+    NSString *s = [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding];
+    return [s containsString:text];
+}
+
+/// profile 里的 application-identifier（同一个明文 XML，形如 TEAMID.bundle.id）。
+static NSString *HDProfileAppID(void)
+{
+    NSData *d = HDEmbeddedProfile();
+    if (!d.length) return nil;
+    NSString *s = [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding];
+    NSRange r = [s rangeOfString:@"<key>application-identifier</key>"];
+    if (r.location == NSNotFound) return nil;
+    NSRange tail = NSMakeRange(r.location, MIN((NSUInteger)400, s.length - r.location));
+    NSString *chunk = [s substringWithRange:tail];
+    NSRange a = [chunk rangeOfString:@"<string>"];
+    NSRange b = [chunk rangeOfString:@"</string>"];
+    if (a.location == NSNotFound || b.location == NSNotFound || b.location <= a.location + a.length) return nil;
+    NSRange v = NSMakeRange(a.location + a.length, b.location - a.location - a.length);
+    return [chunk substringWithRange:v];
+}
+
 /// 一行文本：siri / get-task-allow / application-identifier / team / 签名类型。
 /// 用来判断 4097 是「权限没带上」还是「系统层面不允许」。
 NSString *WCHDSignatureSnapshot(void)
@@ -245,10 +282,18 @@ NSString *WCHDSignatureSnapshot(void)
         }
         CFRelease(task);
     }
-    return [NSString stringWithFormat:@"siri=%d dev=%d appid=%@ groups=%@",
+    BOOL profSiri = HDProfileContains(@"com.apple.developer.siri");
+    NSString *profAppID = HDProfileAppID() ?: @"?";
+    NSString *bundle = NSBundle.mainBundle.bundleIdentifier ?: @"?";
+    BOOL match = [appid hasSuffix:bundle] || [profAppID hasSuffix:bundle];
+    return [NSString stringWithFormat:@"siri=%d dev=%d profile_siri=%d profile_appid=%@ appid=%@ match=%@ groups=%@",
             WCHDHasSiriEntitlement() ? 1 : 0,
             HDBoolEnt(CFSTR("get-task-allow")) ? 1 : 0,
-            appid, groups];
+            profSiri ? 1 : 0,
+            profAppID,
+            appid,
+            match ? @"1" : @"0",
+            groups];
 }
 
 #pragma mark - XPC 连接
@@ -371,10 +416,15 @@ static BOOL HDConnect(NSString *_Nullable *outError)
         NSString *snapshot = WCHDSignatureSnapshot();
         NSString *hint = @"";
         if (code == 4097) {
+            BOOL profSiri = HDProfileContains(@"com.apple.developer.siri");
             BOOL hasGroup = WCEntitledAppGroupsCompat().count > 0;
-            hint = hasGroup
-                ? @"; 已带 App Groups 仍被拒：iOS 27 上沙盒类 entitlement 常只在开发签名/已注册的 App Group 下生效，建议用 Xcode 开发证书直装同一份代码做对比"
-                : @"; 没有 App Groups（iOS 27 对沙盒类 entitlement 的常见要求），补 com.apple.security.application-groups 再签";
+            if (!profSiri) {
+                hint = @"; embedded.mobileprovision 里没有 com.apple.developer.siri —— 签名器把 entitlement 写进了二进制，但没有 profile 授权，系统不采信。换带 Siri 的 profile / 用 Xcode 开发签名";
+            } else if (!hasGroup) {
+                hint = @"; profile 有 Siri、但没有 App Groups，补 com.apple.security.application-groups 再签";
+            } else {
+                hint = @"; profile 与二进制都有 Siri 仍被拒：iOS 27 对这类沙盒 entitlement 只在开发签名下完全放行，建议用 Xcode 开发证书直装同一份代码对比";
+            }
         }
         NSString *msg = [NSString stringWithFormat:@"%@ [sb=%d %@]%@",
                          err ?: @"VoiceShortcuts XPC 失败", machCheck, snapshot, hint];
@@ -1349,8 +1399,22 @@ NSString *WCHDDiagnosticReport(void)
         if (v) CFRelease(v);
         CFRelease(task);
     }
-    [out appendFormat:@"com.apple.developer.siri：%@\n", siri ? @"有" : @"没有"];
-    [out appendFormat:@"get-task-allow：%@\n", dev ? @"有" : @"没有"];
+    [out appendFormat:@"com.apple.developer.siri（二进制）：%@\n", siri ? @"有" : @"没有"];
+    [out appendFormat:@"get-task-allow（二进制）：%@\n", dev ? @"有" : @"没有"];
+
+    [out appendString:@"\n── 签名 profile ──\n"];
+    NSData *prof = HDEmbeddedProfile();
+    [out appendFormat:@"embedded.mobileprovision：%@\n", prof.length ? @"有" : @"没有（重新签名时没有嵌入 profile）"];
+    if (prof.length) {
+        BOOL pSiri = HDProfileContains(@"com.apple.developer.siri");
+        [out appendFormat:@"profile 里的 com.apple.developer.siri：%@\n", pSiri ? @"有" : @"没有"];
+        [out appendFormat:@"profile 的 application-identifier：%@\n", HDProfileAppID() ?: @"?"];
+        [out appendFormat:@"App 的 bundle id：%@\n", NSBundle.mainBundle.bundleIdentifier ?: @"?"];
+        if (!pSiri) {
+            [out appendString:@"→ profile 没有 Siri：签名器写进二进制的 entitlement 不会生效，\n"
+                              @"  XPC 会在 resume 时被内核中断（4097）。\n"];
+        }
+    }
     [out appendFormat:@"mach-lookup sandbox_check：%d\n", HDMachLookupStatus("com.apple.siri.VoiceShortcuts.xpc")];
     [out appendFormat:@"VCVoiceShortcutManagerXPCInterface：%@\n",
         NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") ? @"存在" : @"不存在（用本地协议）"];
