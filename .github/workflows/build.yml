@@ -1,9 +1,15 @@
 name: build
 
+# 只产出 Actions 构建产物（artifact），不创建 Release / tag。
 on:
   push:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      retain_days:
+        description: "产物保留天数（默认 90）"
+        required: false
+        default: "90"
 
 jobs:
   ipa:
@@ -36,5 +42,6 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: WCDuoGlass-unsigned
+          name: WCDuoGlass-unsigned-${{ github.run_number }}
           path: WCDuoGlass-unsigned.ipa
+          retention-days: ${{ github.event.inputs.retain_days || 90 }}

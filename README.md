@@ -139,6 +139,14 @@ xcodegen generate
 open WCDuoGlass.xcodeproj
 ```
 
+### 预构建 IPA
+
+仓库**不发布 Release**，IPA 只在 GitHub Actions 的构建产物里：
+
+1. 打开 [Actions](https://github.com/QQ1828848182/WCDuoGlass-Hotd0g/actions) → 最近一次 `build`；
+2. 页面底部 **Artifacts** → 下载 `WCDuoGlass-unsigned-<run号>`，解压得到 `WCDuoGlass-unsigned.ipa`；
+3. 用 Esign / Feather / SideStore 等自行签名安装。
+
 命令行构建（无签名，交给侧载工具重签）：
 
 ```bash
