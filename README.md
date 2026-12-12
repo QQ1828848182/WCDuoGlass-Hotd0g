@@ -150,8 +150,11 @@ xcodebuild -project WCDuoGlass.xcodeproj -scheme WCDuoGlass \
   CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build
 ```
 
-预构建 IPA 只在 GitHub Actions 产物里（仓库不发布 Release）：Actions → 最近一次 `build` →
-页面底部 **Artifacts** → `WCDuoGlass-unsigned-<run号>`。
+预构建 IPA 有两个来源：
+
+- **Releases**：打 `v*` tag 时自动发布（`WCDuoGlass-<版本>-LC-unsigned.ipa`）；
+- **Actions**：任意构建的产物，Actions → 最近一次 `build` → 底部 **Artifacts** →
+  `WCDuoGlass-unsigned-<run号>`。
 
 ---
 

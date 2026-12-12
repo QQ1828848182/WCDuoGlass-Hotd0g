@@ -1,15 +1,19 @@
 name: build
 
-# 只产出 Actions 构建产物（artifact），不创建 Release / tag。
+# push main → 只出 artifact；push v* tag → 额外创建 GitHub Release 并附带 IPA。
 on:
   push:
     branches: [ main ]
+    tags: [ 'v*' ]
   workflow_dispatch:
     inputs:
       retain_days:
         description: "产物保留天数（默认 90）"
         required: false
         default: "90"
+
+permissions:
+  contents: write
 
 jobs:
   ipa:
@@ -39,6 +43,22 @@ jobs:
           cp -R "$APP" Payload/
           zip -qry WCDuoGlass-unsigned.ipa Payload
           ls -lh WCDuoGlass-unsigned.ipa
+
+      - name: Stage IPA for release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          cp WCDuoGlass-unsigned.ipa "WCDuoGlass-${VERSION}-LC-unsigned.ipa"
+
+      - name: Create GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          gh release create "$GITHUB_REF_NAME" "WCDuoGlass-${VERSION}-LC-unsigned.ipa" \
+            --title "WCDuoGlass ${VERSION} · LiveContainer" \
+            --notes "必须在 LiveContainer 容器里运行。把 IPA 导入 LC 即可，不需要给这个 App 签名。"
 
       - uses: actions/upload-artifact@v4
         with:
