@@ -1414,8 +1414,29 @@ NSString *WCHDDiagnosticReport(void)
             [out appendString:@"→ profile 没有 Siri：签名器写进二进制的 entitlement 不会生效，\n"
                               @"  XPC 会在 resume 时被内核中断（4097）。\n"];
         }
+        NSString *profID = HDProfileAppID();
+        NSString *bundleID = NSBundle.mainBundle.bundleIdentifier;
+        if (profID.length && bundleID.length && ![profID hasSuffix:bundleID]) {
+            [out appendFormat:@"→ ⚠️ profile 的 App ID（%@）与 App 的 bundle id（%@）不一致。\n"
+                              @"  这种签名在 iOS 上属于「App 身份不成立」：container / entitlement 仍然写在二进制里，\n"
+                              @"  但系统级服务（含 VoiceShortcuts XPC）会按 App ID 核对调用方，通常直接中断连接。\n"
+                              @"  处理：用你自己的 App ID 重签，或让签名器把 bundle id 改成 profile 的 App ID。\n",
+                              profID, bundleID];
+        }
     }
     [out appendFormat:@"mach-lookup sandbox_check：%d\n", HDMachLookupStatus("com.apple.siri.VoiceShortcuts.xpc")];
+
+    // 守护进程的 launchd 配置：如果有 RequireEntitlement，能直接看出它要求什么。
+    NSData *ldData = [NSData dataWithContentsOfFile:@"/System/Library/LaunchDaemons/com.apple.siriactionsd.plist"];
+    if (ldData.length) {
+        id ld = [NSPropertyListSerialization propertyListWithData:ldData options:0 format:nil error:nil];
+        if ([ld isKindOfClass:NSDictionary.class]) {
+            [out appendFormat:@"siriactionsd ProgramArguments：%@\n", ld[@"ProgramArguments"] ?: @"-"];
+            [out appendFormat:@"siriactionsd MachServices：%@\n", ld[@"MachServices"] ?: @"-"];
+        }
+    } else {
+        [out appendFormat:@"siriactionsd launchd plist：读不到（errno=%d）\n", errno];
+    }
     [out appendFormat:@"VCVoiceShortcutManagerXPCInterface：%@\n",
         NSProtocolFromString(@"VCVoiceShortcutManagerXPCInterface") ? @"存在" : @"不存在（用本地协议）"];
 
