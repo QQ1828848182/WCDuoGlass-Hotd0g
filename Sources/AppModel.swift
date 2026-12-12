@@ -135,13 +135,11 @@ final class AppModel: ObservableObject {
             UserDefaults.standard.set(bookmark, forKey: Self.carrierKey)
             carrierReady = true
             lastError = nil
-            appendSection("载体", "已记录用户选择的载体：
-\(url.path)")
+            appendSection("载体", "已记录用户选择的载体：\n\(url.path)")
             Task { await probeSandbox() }
         } else {
             lastError = "载体不可用"
-            appendSection("载体", "这个文件的书签里没有 FileProvider 标识符：
-\(why as String? ?? "未知")")
+            appendSection("载体", "这个文件的书签里没有 FileProvider 标识符：\n\(why as String? ?? "未知")")
         }
     }
 
