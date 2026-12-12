@@ -28,7 +28,7 @@ VoiceShortcuts XPC（`interrupted` / 4097）。
 | 项 | 要求 |
 |---|---|
 | 运行环境 | LiveContainer（LC 本体为开发签名） |
-| iOS | 15.0 – 27.3 (RC) |
+| iOS | **26.0 – 27.3 (RC)** |
 | 微信 | 8.0.81，且已登录过至少一次 |
 | 设备 | 未越狱 iPhone 直板机 |
 
